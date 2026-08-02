@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 编辑器
+.vscode/
+.idea/
+
+# 日志与本地配置
+logs/
+.env
+.env.*
+
+# 系统文件
+.DS_Store
+Thumbs.db

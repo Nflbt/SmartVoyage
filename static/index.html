@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SmartVoyage 旅游智能体</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 100%);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 20px;
+    }
+    .app {
+      width: 720px;
+      max-width: 100%;
+      height: 82vh;
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 8px 30px rgba(2, 62, 138, .15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      background: #0c4a6e;
+      color: #fff;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header .logo { font-size: 26px; }
+    header h1 { font-size: 18px; font-weight: 600; }
+    header p { font-size: 12px; opacity: .85; margin-top: 2px; }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: #f8fafc;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      line-height: 1.6;
+      font-size: 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user { align-self: flex-end; background: #0c4a6e; color: #fff; }
+    .msg.assistant { align-self: flex-start; background: #e2e8f0; color: #0f172a; }
+    .msg.assistant.error { background: #fee2e2; color: #b91c1c; }
+    details#toolLog {
+      margin: 0 20px 10px;
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      max-height: 180px;
+      overflow-y: auto;
+      font-size: 12px;
+    }
+    details#toolLog summary {
+      cursor: pointer;
+      padding: 8px 12px;
+      color: #334155;
+      user-select: none;
+    }
+    #toolLogBody { padding: 4px 12px 10px; color: #475569; }
+    #toolLogBody div { padding: 2px 0; word-break: break-all; }
+    .input-row {
+      display: flex;
+      gap: 10px;
+      padding: 14px 20px;
+      border-top: 1px solid #e2e8f0;
+      background: #fff;
+    }
+    #input {
+      flex: 1;
+      padding: 10px 14px;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 14px;
+      outline: none;
+      resize: none;
+    }
+    #input:focus { border-color: #0c4a6e; }
+    #send {
+      padding: 10px 22px;
+      background: #0c4a6e;
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    #send:disabled { background: #94a3b8; cursor: not-allowed; }
+    .typing::after {
+      content: "▌";
+      animation: blink 1s steps(2) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <span class="logo">🧳</span>
+      <div>
+        <h1>SmartVoyage 旅游智能体</h1>
+        <p>机票 / 火车票 / 演唱会 / 租车 / 旅游团 / 保险 / 天气</p>
+      </div>
+    </header>
+    <div id="messages">
+      <div class="msg assistant">你好，我是 SmartVoyage 旅游助手 🌏 可以帮你查询和预订机票、火车票、演唱会门票、租车、旅游团、保险，以及查看天气～</div>
+    </div>
+    <details id="toolLog">
+      <summary>工具调用日志</summary>
+      <div id="toolLogBody"></div>
+    </details>
+    <div class="input-row">
+      <textarea id="input" rows="1" placeholder="例如：帮我查一下明天从上海到南京的高铁票"></textarea>
+      <button id="send">发送</button>
+    </div>
+  </div>
+  <script>
+    const messagesEl = document.getElementById("messages");
+    const inputEl = document.getElementById("input");
+    const sendBtn = document.getElementById("send");
+    const logBody = document.getElementById("toolLogBody");
+    const toolLog = document.getElementById("toolLog");
+
+    let source = null;
+
+    function scrollToBottom() {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function appendMessage(role, text) {
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.textContent = text;
+      messagesEl.appendChild(div);
+      scrollToBottom();
+      return div;
+    }
+
+    function appendLog(text) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      logBody.appendChild(div);
+      toolLog.open = true;
+      toolLog.scrollTop = toolLog.scrollHeight;
+    }
+
+    function finish(errorMsg) {
+      source.close();
+      source = null;
+      inputEl.disabled = false;
+      sendBtn.disabled = false;
+      if (errorMsg) appendMessage("assistant error", errorMsg);
+    }
+
+    function sendMessage() {
+      const text = inputEl.value.trim();
+      if (!text || source) return;
+
+      appendMessage("user", text);
+      inputEl.value = "";
+      inputEl.disabled = true;
+      sendBtn.disabled = true;
+      logBody.innerHTML = "";
+
+      const assistantEl = appendMessage("assistant", "");
+      assistantEl.classList.add("typing");
+
+      source = new EventSource("/api/chat/stream?message=" + encodeURIComponent(text));
+
+      source.addEventListener("token", (e) => {
+        assistantEl.classList.remove("typing");
+        assistantEl.textContent += JSON.parse(e.data);
+        scrollToBottom();
+      });
+
+      source.addEventListener("step", (e) => {
+        const d = JSON.parse(e.data);
+        if (d.tool) appendLog("🔧 调用 " + d.tool + "：" + d.input);
+        if (d.result) appendLog("↩️ 返回：" + d.result);
+      });
+
+      source.addEventListener("done", (e) => {
+        assistantEl.classList.remove("typing");
+        assistantEl.textContent = JSON.parse(e.data);
+        finish();
+      });
+
+      source.addEventListener("error", (e) => {
+        assistantEl.classList.remove("typing");
+        if (e.data) {
+          assistantEl.textContent = JSON.parse(e.data);
+        } else {
+          assistantEl.textContent = "连接中断，请重试。";
+        }
+        finish();
+      });
+    }
+
+    sendBtn.addEventListener("click", sendMessage);
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+  </script>
+</body>
+</html>
