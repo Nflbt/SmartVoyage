@@ -72,15 +72,19 @@ class Config:
         # 可选值："database"（从数据库获取） / "api"（直接从和风API获取）
         self.weather_source = "api"
 
-        # 和风天气 API 配置
-        # TODO【需要修改成自己的API Key和Base URL】
-        self.weather_api_key = "8084565faf25491cb615238ffbc3c4d1"
-        self.weather_base_url = "https://qf5vxptyw7.re.qweatherapi.com/v7/weather/30d"
-        self.weather_api_host = "qf5vxptyw7.re.qweatherapi.com"
+        # 和风天气 API 配置（X-QW-Api-Key 认证）
+        self.weather_api_key = "WEATHER_API_KEY_FROM_ENV"
+        self.weather_base_url = "https://n44ewvaq98.re.qweatherapi.com"
+        self.weather_api_host = "n44ewvaq98.re.qweatherapi.com"
         self.weather_timezone = "Asia/Shanghai"
 
         # 天气监控城市列表（城市名 -> 城市代码）
-        self.weather_city_codes = {"北京": "101010100", "成都": "101270101"}
+        self.weather_city_codes = {
+            "北京": "101010100",
+            "成都": "101270101",
+            "上海": "101020100",
+            "南京": "101190101",
+        }
 
         # 天气定时更新调度时间（北京时间）
         self.weather_schedule_time = "01:00"

@@ -9,11 +9,15 @@
 """
 
 import json
+import re
 from functools import lru_cache
 from typing import Any, Dict, List
 
 import requests
 from langchain.agents import AgentExecutor, create_react_agent
+from langchain.agents.output_parsers import ReActSingleInputOutputParser
+from langchain_core.agents import AgentFinish
+from langchain_core.exceptions import OutputParserException
 from langchain_core.prompts import PromptTemplate
 from langchain_core.tools import Tool
 from langchain_deepseek import ChatDeepSeek
@@ -39,6 +43,7 @@ Final Answer: 用中文清晰、友好地总结结果。若涉及预订，请说
 - 已经通过 Observation 获得的信息，禁止再用相同参数调用同一个工具，也不要重复调用已经执行过的动作
 - 若用户询问"交通/出行方式"等宽泛需求，请按顺序各调用一次 query_flight、query_train（不要重复），随后立即给出 Final Answer
 - 当 Observation 已提供回答所需的信息时，必须立刻输出 Final Answer，不得继续调用工具
+- 每一步输出必须以 "Thought:" 开头；最终回答必须严格以 "Final Answer:" 前缀输出正文，禁止直接输出回答文本
 
 可用工具：
 {tools}
@@ -51,6 +56,28 @@ Final Answer: 用中文清晰、友好地总结结果。若涉及预订，请说
 问题：{input}
 思考过程：
 {agent_scratchpad}"""
+
+
+class LenientReActOutputParser(ReActSingleInputOutputParser):
+    """ReAct 解析器兜底：模型偶尔直接输出答案正文（缺少 ReAct 前缀）。
+
+    若文本中完全不包含 Action 语句，则把整段文本当作最终回答，
+    避免进入 _Exception 重试；包含 Action 但格式不完整时仍走原重试逻辑。
+    """
+
+    def parse(self, text: str) -> Any:
+        try:
+            return super().parse(text)
+        except OutputParserException:
+            if re.search(r"Action\s*\d*\s*:", text):
+                raise  # 工具调用格式不完整，保留原有错误并让模型重试
+            if "Final Answer:" in text:
+                cleaned = text.split("Final Answer:", 1)[-1].strip()
+            else:
+                cleaned = text.strip()
+            if cleaned:
+                return AgentFinish({"output": cleaned}, text)
+            raise
 
 
 def _fetch_tool_infos(url: str) -> List[Dict[str, Any]]:
@@ -147,7 +174,12 @@ def get_agent() -> AgentExecutor:
     if not tools:
         raise RuntimeError("未从任何 MCP 服务加载到工具，请检查 MCP 服务配置。")
     prompt = PromptTemplate.from_template(REACT_PROMPT)
-    agent = create_react_agent(llm=llm, tools=tools, prompt=prompt)
+    agent = create_react_agent(
+        llm=llm,
+        tools=tools,
+        prompt=prompt,
+        output_parser=LenientReActOutputParser(),
+    )
     return AgentExecutor(
         agent=agent,
         tools=tools,
