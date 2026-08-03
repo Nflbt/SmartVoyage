@@ -51,14 +51,19 @@ SmartVoyage/
    conda activate smart_voyage
    ```
 
-2. 配置环境变量（也可直接在 `config.py` 中修改）：
+2. 配置环境变量：复制 `.env.example` 为 `.env` 并填入真实 Key
+   （`.env` 已被 `.gitignore` 忽略，不会提交到 git）：
 
    ```bash
-   # DeepSeek 大模型 API Key（必填）
-   export DEEPSEEK_API_KEY=sk-xxxx
-   # DashScope Embedding API Key（旅游团向量检索用）
-   export DASHSCOPE_API_KEY=sk-xxxx
+   cp .env.example .env
+   # 然后编辑 .env，至少填写：
+   # DEEPSEEK_API_KEY=sk-xxxx      （DeepSeek 大模型，必填）
+   # DASHSCOPE_API_KEY=sk-xxxx     （DashScope Embedding，旅游团向量检索用）
+   # WEATHER_API_KEY=xxxx          （和风天气）
    ```
+
+   `config.py` 启动时会自动加载项目根目录 `.env`；也可以直接导出环境变量
+   （已存在的环境变量优先级更高）。
 
 3. 启动依赖服务并检查连通性：
 

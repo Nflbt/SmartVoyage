@@ -43,7 +43,7 @@ def _connect():
     """创建 MySQL 连接（配置来自 config.py）。"""
     return pymysql.connect(
         host=conf.host,
-        port=3306,
+        port=conf.mysql_port,
         user=conf.user,
         password=conf.password,
         database=conf.database,

@@ -2,7 +2,7 @@
 需求：管理SmartVoyage项目的配置信息，包括大模型、数据库、日志等配置
 思路步骤：
 1. 定义项目根目录路径
-2. 设置环境变量（生产/测试/开发/预生产）
+2. 从项目根目录 .env 读取配置（API Key、数据库口令等敏感信息只存在 .env，不提交到 git）
 3. 创建Config类管理所有配置项
 4. 配置大模型参数（API地址、密钥、模型名称）
 5. 配置数据库参数（主机、用户名、密码、数据库名）
@@ -14,8 +14,14 @@
 
 import os
 
+from dotenv import load_dotenv
+
 # 项目根目录
-project_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.join(BASE_DIR, "..")
+
+# 加载项目根目录 .env（敏感配置来源；.env 已被 .gitignore 忽略，不会提交）
+load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 # 生产环境
 # env = "prod"
@@ -30,21 +36,17 @@ env = "test"
 # 定义配置文件
 class Config:
     def __init__(self):
-        # 大模型配置
-        # TODO: 需要修改成自己的API Key,此处是从环境变量中读取的，可以直接把KEY写成字符串
-        # self.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        # self.api_key = os.getenv("DASHSCOPE_API_KEY")
-        # self.model_name = "qwen3.7-plus"
-        self.base_url = "https://api.deepseek.com"
-        self.api_key = os.getenv("DEEPSEEK_API_KEY")
-        self.model_name = "deepseek-v4-flash"
+        # 大模型配置（.env: DEEPSEEK_API_KEY / LLM_BASE_URL / LLM_MODEL）
+        self.base_url = os.getenv("LLM_BASE_URL", "https://api.deepseek.com")
+        self.api_key = os.getenv("DEEPSEEK_API_KEY", "")
+        self.model_name = os.getenv("LLM_MODEL", "deepseek-v4-flash")
 
-        # 数据库配置
-        # TODO: 需要修改成自己的数据库配置
-        self.host = "localhost"
-        self.user = "root"
-        self.password = "root"  # 不是root
-        self.database = "travel_rag"
+        # 数据库配置（.env: MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE）
+        self.host = os.getenv("MYSQL_HOST", "localhost")
+        self.mysql_port = int(os.getenv("MYSQL_PORT", "3306"))
+        self.user = os.getenv("MYSQL_USER", "root")
+        self.password = os.getenv("MYSQL_PASSWORD", "root")
+        self.database = os.getenv("MYSQL_DATABASE", "travel_rag")
 
         # 日志配置
         self.log_file = os.path.join(project_root, "logs", "logs/app.log")
@@ -72,10 +74,14 @@ class Config:
         # 可选值："database"（从数据库获取） / "api"（直接从和风API获取）
         self.weather_source = "api"
 
-        # 和风天气 API 配置（X-QW-Api-Key 认证）
-        self.weather_api_key = "WEATHER_API_KEY_FROM_ENV"
-        self.weather_base_url = "https://n44ewvaq98.re.qweatherapi.com"
-        self.weather_api_host = "n44ewvaq98.re.qweatherapi.com"
+        # 和风天气 API 配置（X-QW-Api-Key 认证；.env: WEATHER_API_KEY / WEATHER_BASE_URL / WEATHER_API_HOST）
+        self.weather_api_key = os.getenv("WEATHER_API_KEY", "")
+        self.weather_base_url = os.getenv(
+            "WEATHER_BASE_URL", "https://n44ewvaq98.re.qweatherapi.com"
+        )
+        self.weather_api_host = os.getenv(
+            "WEATHER_API_HOST", "n44ewvaq98.re.qweatherapi.com"
+        )
         self.weather_timezone = "Asia/Shanghai"
 
         # 天气监控城市列表（城市名 -> 城市代码）
@@ -89,19 +95,23 @@ class Config:
         # 天气定时更新调度时间（北京时间）
         self.weather_schedule_time = "01:00"
 
-        # Milvus 向量数据库配置
-        self.milvus_host = "localhost"
-        self.milvus_port = 19530
-        self.tour_group_collection = "tour_groups"
+        # Milvus 向量数据库配置（.env: MILVUS_HOST / MILVUS_PORT / TOUR_GROUP_COLLECTION）
+        self.milvus_host = os.getenv("MILVUS_HOST", "localhost")
+        self.milvus_port = int(os.getenv("MILVUS_PORT", "19530"))
+        self.tour_group_collection = os.getenv("TOUR_GROUP_COLLECTION", "tour_groups")
 
-        # Qwen Embedding API 配置（DashScope，与 DeepSeek LLM 密钥分离）
-        # TODO: 需要配置自己的 DashScope API Key
+        # Qwen Embedding API 配置（DashScope；.env: EMBEDDING_URL / DASHSCOPE_API_KEY / EMBEDDING_MODEL / EMBEDDING_DIM）
         self.embedding_url = (
-            "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
+            os.getenv(
+                "EMBEDDING_URL",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings",
+            )
         )
-        self.embedding_api_key = os.getenv("DASHSCOPE_API_KEY")
-        self.embedding_model = "qwen3.7-text-embedding"
-        self.embedding_dim = 1024
+        self.embedding_api_key = os.getenv("DASHSCOPE_API_KEY", "")
+        self.embedding_model = os.getenv(
+            "EMBEDDING_MODEL", "qwen3.7-text-embedding"
+        )
+        self.embedding_dim = int(os.getenv("EMBEDDING_DIM", "1024"))
 
         # ===== 旅游智能体 MVP 配置 =====
         # MCP 服务：每个服务一个文件，独立 HTTP 端口
@@ -123,9 +133,9 @@ class Config:
             },
         }
 
-        # Web 服务配置
-        self.web_host = "127.0.0.1"
-        self.web_port = 8000
+        # Web 服务配置（.env: WEB_HOST / WEB_PORT）
+        self.web_host = os.getenv("WEB_HOST", "127.0.0.1")
+        self.web_port = int(os.getenv("WEB_PORT", "8000"))
 
         # LLM 流式输出与 ReAct 最大迭代次数
         self.llm_streaming = True

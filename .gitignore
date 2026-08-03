@@ -13,6 +13,7 @@ venv/
 logs/
 .env
 .env.*
+!.env.example
 
 # 系统文件
 .DS_Store
