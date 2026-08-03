@@ -6,19 +6,20 @@
   <title>SmartVoyage 旅游智能体</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { height: 100%; overflow: hidden; }
     body {
       font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
       background: linear-gradient(135deg, #e0f2fe 0%, #f0f9ff 100%);
-      min-height: 100vh;
       display: flex;
       justify-content: center;
       align-items: center;
-      padding: 20px;
+      padding: 12px;
     }
     .app {
-      width: 720px;
+      width: 980px;
       max-width: 100%;
-      height: 82vh;
+      height: 96vh;
+      max-height: 100%;
       background: #ffffff;
       border-radius: 16px;
       box-shadow: 0 8px 30px rgba(2, 62, 138, .15);
@@ -29,84 +30,139 @@
     header {
       background: #0c4a6e;
       color: #fff;
-      padding: 16px 20px;
+      padding: 14px 20px;
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-shrink: 0;
     }
-    header .logo { font-size: 26px; }
-    header h1 { font-size: 18px; font-weight: 600; }
+    header .logo { font-size: 24px; }
+    header h1 { font-size: 17px; font-weight: 600; }
     header p { font-size: 12px; opacity: .85; margin-top: 2px; }
+
+    .main { flex: 1; display: flex; min-height: 0; }
+
+    /* 左侧会话列表 */
+    aside.sidebar {
+      width: 220px;
+      background: #f1f5f9;
+      border-right: 1px solid #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+    .sidebar-header {
+      padding: 12px;
+      display: flex;
+      gap: 8px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    #newSession {
+      flex: 1;
+      padding: 8px 10px;
+      background: #0c4a6e;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    #newSession:hover { background: #0e5a85; }
+    #sessionList { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+    .session-item {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      font-size: 13px;
+    }
+    .session-item:hover { background: #e2e8f0; }
+    .session-item.active { background: #dbeafe; border-color: #0c4a6e; }
+    .session-item .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .session-item .del {
+      border: none; background: none; color: #94a3b8; cursor: pointer; font-size: 14px; padding: 0 2px;
+    }
+    .session-item .del:hover { color: #dc2626; }
+    .sidebar-empty { color: #94a3b8; font-size: 12px; text-align: center; padding: 20px 8px; }
+
+    /* 右侧聊天区 */
+    section.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
     #messages {
       flex: 1;
       overflow-y: auto;
-      padding: 18px 20px;
+      padding: 16px 20px;
       display: flex;
       flex-direction: column;
       gap: 12px;
       background: #f8fafc;
+      min-height: 0;
     }
-    .msg {
-      max-width: 82%;
-      padding: 10px 14px;
-      border-radius: 12px;
-      line-height: 1.6;
-      font-size: 14px;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-    .msg.user { align-self: flex-end; background: #0c4a6e; color: #fff; }
-    .msg.assistant { align-self: flex-start; background: #e2e8f0; color: #0f172a; }
+    .msg { max-width: 88%; border-radius: 12px; font-size: 14px; line-height: 1.65; }
+    .msg.user { align-self: flex-end; background: #0c4a6e; color: #fff; padding: 10px 14px; }
+    .msg.assistant { align-self: flex-start; background: #e2e8f0; color: #0f172a; padding: 10px 14px; }
     .msg.assistant.error { background: #fee2e2; color: #b91c1c; }
-    details#toolLog {
-      margin: 0 20px 10px;
+    .msg .answer p { margin: 4px 0; }
+    .msg .answer p:first-child { margin-top: 0; }
+    .msg .answer ul, .msg .answer ol { margin: 4px 0 4px 20px; }
+    .msg .answer pre { background: #0f172a; color: #e2e8f0; padding: 8px 10px; border-radius: 8px; overflow-x: auto; font-size: 12px; margin: 6px 0; }
+    .msg .answer code { background: rgba(0,0,0,.08); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .msg .answer pre code { background: none; padding: 0; }
+    .msg .answer h1, .msg .answer h2, .msg .answer h3 { margin: 8px 0 4px; }
+    .msg .answer a { color: #0c4a6e; }
+    details.thinking {
+      margin-top: 8px;
       background: #f1f5f9;
       border: 1px solid #cbd5e1;
       border-radius: 8px;
-      max-height: 180px;
-      overflow-y: auto;
       font-size: 12px;
+      color: #475569;
     }
-    details#toolLog summary {
-      cursor: pointer;
-      padding: 8px 12px;
-      color: #334155;
-      user-select: none;
-    }
-    #toolLogBody { padding: 4px 12px 10px; color: #475569; }
-    #toolLogBody div { padding: 2px 0; word-break: break-all; }
+    details.thinking summary { cursor: pointer; padding: 6px 10px; user-select: none; color: #334155; }
+    .thinking-body { padding: 2px 10px 8px; max-height: 200px; overflow-y: auto; }
+    .thinking-body div { padding: 2px 0; word-break: break-all; }
+    .thinking-body .t-tool { color: #0c4a6e; }
+    .thinking-body .t-result { color: #64748b; }
+    .typing::after { content: "▌"; animation: blink 1s steps(2) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    /* 输入区固定在底部，不随消息滚动 */
     .input-row {
+      flex-shrink: 0;
       display: flex;
       gap: 10px;
-      padding: 14px 20px;
+      padding: 12px 16px;
       border-top: 1px solid #e2e8f0;
       background: #fff;
+      align-items: flex-end;
     }
     #input {
       flex: 1;
-      padding: 10px 14px;
+      padding: 9px 12px;
       border: 1px solid #cbd5e1;
       border-radius: 10px;
       font-size: 14px;
       outline: none;
       resize: none;
+      font-family: inherit;
+      max-height: 120px;
+      overflow-y: auto;
     }
     #input:focus { border-color: #0c4a6e; }
     #send {
-      padding: 10px 22px;
+      padding: 9px 22px;
       background: #0c4a6e;
       color: #fff;
       border: none;
       border-radius: 10px;
       font-size: 14px;
       cursor: pointer;
+      flex-shrink: 0;
     }
     #send:disabled { background: #94a3b8; cursor: not-allowed; }
-    .typing::after {
-      content: "▌";
-      animation: blink 1s steps(2) infinite;
-    }
-    @keyframes blink { 50% { opacity: 0; } }
   </style>
 </head>
 <body>
@@ -118,98 +174,298 @@
         <p>机票 / 火车票 / 演唱会 / 租车 / 旅游团 / 保险 / 天气</p>
       </div>
     </header>
-    <div id="messages">
-      <div class="msg assistant">你好，我是 SmartVoyage 旅游助手 🌏 可以帮你查询和预订机票、火车票、演唱会门票、租车、旅游团、保险，以及查看天气～</div>
-    </div>
-    <details id="toolLog">
-      <summary>工具调用日志</summary>
-      <div id="toolLogBody"></div>
-    </details>
-    <div class="input-row">
-      <textarea id="input" rows="1" placeholder="例如：帮我查一下明天从上海到南京的高铁票"></textarea>
-      <button id="send">发送</button>
+    <div class="main">
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <button id="newSession">＋ 新建会话</button>
+        </div>
+        <div id="sessionList"><div class="sidebar-empty">暂无历史会话</div></div>
+      </aside>
+      <section class="chat">
+        <div id="messages">
+          <div class="msg assistant"><div class="answer"><p>你好，我是 SmartVoyage 旅游助手 🌏 可以帮你查询和预订机票、火车票、演唱会门票、租车、旅游团、保险，以及查看天气～</p></div></div>
+        </div>
+        <div class="input-row">
+          <textarea id="input" rows="1" placeholder="例如：帮我查一下明天从上海到南京的高铁票（Enter 发送，Shift+Enter 换行）"></textarea>
+          <button id="send">发送</button>
+        </div>
+      </section>
     </div>
   </div>
   <script>
     const messagesEl = document.getElementById("messages");
     const inputEl = document.getElementById("input");
     const sendBtn = document.getElementById("send");
-    const logBody = document.getElementById("toolLogBody");
-    const toolLog = document.getElementById("toolLog");
+    const sessionListEl = document.getElementById("sessionList");
 
     let source = null;
+    let currentSessionId = null;
+    let busy = false;
+    let streamTimer = null;
+    let watchdogTimer = null;
 
-    function scrollToBottom() {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+    // ============ Markdown 渲染（轻量实现，无需外部依赖） ============
+    function escapeHtml(s) {
+      return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function inlineMd(s) {
+      let h = escapeHtml(s);
+      h = h.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+      h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      h = h.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+      h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      return h;
+    }
+    function renderMarkdown(text) {
+      const lines = text.split("\n");
+      let html = "", inCode = false, codeBuf = [], inUl = false, inOl = false, inTable = false, tableRows = [];
+      const flushTable = () => {
+        if (!tableRows.length) return;
+        const rows = tableRows.map(r => r.map(c => "<td>" + inlineMd(c.trim()) + "</td>").join("")).join("</tr><tr>");
+        html += "<table><tr>" + rows + "</tr></table>";
+        tableRows = [];
+      };
+      for (const raw of lines) {
+        if (raw.trim().startsWith("```")) {
+          if (inCode) { html += "<pre><code>" + escapeHtml(codeBuf.join("\n")) + "</code></pre>"; codeBuf = []; }
+          inCode = !inCode;
+          continue;
+        }
+        if (inCode) { codeBuf.push(raw); continue; }
+        if (raw.trim().startsWith("|")) {
+          const cells = raw.split("|").slice(1, -1);
+          if (cells.length) {
+            if (cells.every(c => /^:?-{3,}:?$/.test(c.trim()))) { continue; } // 分隔行
+            inTable = true;
+            tableRows.push(cells);
+            continue;
+          }
+        }
+        if (inTable) { flushTable(); inTable = false; }
+        if (/^\s*[-*]\s+/.test(raw)) {
+          if (!inUl) { html += "<ul>"; inUl = true; }
+          html += "<li>" + inlineMd(raw.replace(/^\s*[-*]\s+/, "")) + "</li>";
+          continue;
+        }
+        if (inUl) { html += "</ul>"; inUl = false; }
+        if (/^\s*\d+\.\s+/.test(raw)) {
+          if (!inOl) { html += "<ol>"; inOl = true; }
+          html += "<li>" + inlineMd(raw.replace(/^\s*\d+\.\s+/, "")) + "</li>";
+          continue;
+        }
+        if (inOl) { html += "</ol>"; inOl = false; }
+        if (/^#{1,6}\s+/.test(raw)) {
+          const m = raw.match(/^(#{1,6})\s+(.*)/);
+          const lv = m[1].length;
+          html += "<h" + lv + ">" + inlineMd(m[2]) + "</h" + lv + ">";
+          continue;
+        }
+        html += "<p>" + inlineMd(raw) + "</p>";
+      }
+      if (inCode) html += "<pre><code>" + escapeHtml(codeBuf.join("\n")) + "</code></pre>";
+      if (inUl) html += "</ul>";
+      if (inOl) html += "</ol>";
+      if (inTable) flushTable();
+      return html;
     }
 
-    function appendMessage(role, text) {
+    // ============ 消息区 ============
+    function scrollToBottom() { messagesEl.scrollTop = messagesEl.scrollHeight; }
+
+    function appendUser(text) {
       const div = document.createElement("div");
-      div.className = "msg " + role;
+      div.className = "msg user";
       div.textContent = text;
       messagesEl.appendChild(div);
       scrollToBottom();
-      return div;
     }
 
-    function appendLog(text) {
+    function appendAssistant(initialText) {
       const div = document.createElement("div");
-      div.textContent = text;
-      logBody.appendChild(div);
-      toolLog.open = true;
-      toolLog.scrollTop = toolLog.scrollHeight;
+      div.className = "msg assistant";
+      const thinking = document.createElement("details");
+      thinking.className = "thinking";
+      thinking.style.display = "none";
+      const summary = document.createElement("summary");
+      summary.textContent = "🧠 思考过程 / 工具调用";
+      const body = document.createElement("div");
+      body.className = "thinking-body";
+      thinking.appendChild(summary);
+      thinking.appendChild(body);
+      const answer = document.createElement("div");
+      answer.className = "answer";
+      answer.innerHTML = renderMarkdown(initialText || "");
+      div.appendChild(thinking);
+      div.appendChild(answer);
+      messagesEl.appendChild(div);
+      scrollToBottom();
+      return { el: div, answer: answer, thinking: thinking, body: body, raw: initialText || "" };
     }
 
-    function finish(errorMsg) {
-      source.close();
-      source = null;
+    function setTyping(node, on) {
+      if (on && !node.raw) node.el.classList.add("typing");
+      else node.el.classList.remove("typing");
+    }
+
+    function scheduleRender(node) {
+      clearTimeout(streamTimer);
+      streamTimer = setTimeout(() => {
+        node.answer.innerHTML = renderMarkdown(node.raw);
+        scrollToBottom();
+      }, 60);
+    }
+
+    function addThinkingLine(node, text, cls) {
+      node.thinking.style.display = "";
+      const line = document.createElement("div");
+      line.className = cls || "";
+      line.textContent = text;
+      node.body.appendChild(line);
+      node.thinking.open = true;
+      node.thinking.scrollTop = node.thinking.scrollHeight;
+      scrollToBottom();
+    }
+
+    // ============ 会话列表 ============
+    async function refreshSessions() {
+      try {
+        const res = await fetch("/api/sessions");
+        const data = await res.json();
+        sessionListEl.innerHTML = "";
+        if (!data.sessions || data.sessions.length === 0) {
+          sessionListEl.innerHTML = '<div class="sidebar-empty">暂无历史会话</div>';
+          return;
+        }
+        for (const s of data.sessions) {
+          const item = document.createElement("div");
+          item.className = "session-item" + (s.id === currentSessionId ? " active" : "");
+          const title = document.createElement("span");
+          title.className = "title";
+          title.textContent = s.session_title || ("会话 " + s.id);
+          const del = document.createElement("button");
+          del.className = "del";
+          del.textContent = "✕";
+          del.title = "删除会话";
+          del.onclick = async (e) => {
+            e.stopPropagation();
+            if (busy) return;
+            await fetch("/api/sessions/" + s.id, { method: "DELETE" });
+            if (currentSessionId === s.id) newSession();
+            refreshSessions();
+          };
+          item.onclick = () => loadSession(s.id);
+          item.appendChild(title);
+          item.appendChild(del);
+          sessionListEl.appendChild(item);
+        }
+      } catch (e) { console.error(e); }
+    }
+
+    async function loadSession(id) {
+      if (busy) return;
+      try {
+        const res = await fetch("/api/sessions/" + id + "/messages");
+        const data = await res.json();
+        currentSessionId = id;
+        messagesEl.innerHTML = "";
+        for (const m of data.messages) {
+          if (m.role === "user") {
+            const d = document.createElement("div");
+            d.className = "msg user";
+            d.textContent = m.content;
+            messagesEl.appendChild(d);
+          } else {
+            const n = appendAssistant(m.content);
+            n.raw = m.content;
+            n.answer.innerHTML = renderMarkdown(m.content);
+          }
+        }
+        scrollToBottom();
+        refreshSessions();
+      } catch (e) { console.error(e); }
+    }
+
+    function newSession() {
+      if (busy) return;
+      currentSessionId = null;
+      messagesEl.innerHTML = "";
+      const hint = appendAssistant("");
+      hint.raw = "你好，我是 SmartVoyage 旅游助手 🌏 可以帮你查询和预订机票、火车票、演唱会门票、租车、旅游团、保险，以及查看天气～";
+      hint.answer.innerHTML = renderMarkdown(hint.raw);
+      refreshSessions();
+    }
+
+    // ============ 发送消息（SSE 流式） ============
+    function finish(errMsg) {
+      clearTimeout(watchdogTimer);
+      if (source) { source.close(); source = null; }
+      busy = false;
       inputEl.disabled = false;
       sendBtn.disabled = false;
-      if (errorMsg) appendMessage("assistant error", errorMsg);
+      if (errMsg) {
+        const n = appendAssistant("");
+        n.el.classList.add("error");
+        n.raw = errMsg;
+        n.answer.innerHTML = renderMarkdown(errMsg);
+      }
+      refreshSessions();
     }
 
     function sendMessage() {
       const text = inputEl.value.trim();
-      if (!text || source) return;
+      if (!text || busy) return;
 
-      appendMessage("user", text);
+      appendUser(text);
       inputEl.value = "";
+      inputEl.style.height = "auto";
       inputEl.disabled = true;
       sendBtn.disabled = true;
-      logBody.innerHTML = "";
 
-      const assistantEl = appendMessage("assistant", "");
-      assistantEl.classList.add("typing");
+      const node = appendAssistant("");
+      setTyping(node, true);
 
-      source = new EventSource("/api/chat/stream?message=" + encodeURIComponent(text));
+      try {
+        const params = new URLSearchParams({ message: text });
+        if (currentSessionId) params.set("session_id", currentSessionId);
+        source = new EventSource("/api/chat/stream?" + params.toString());
+        busy = true;
+        // 看门狗：即使服务端异常未返回 done/error，前端也不会永久卡住
+        watchdogTimer = setTimeout(() => {
+          if (busy) finish("响应超时，请重试。");
+        }, 300000);
 
-      source.addEventListener("token", (e) => {
-        assistantEl.classList.remove("typing");
-        assistantEl.textContent += JSON.parse(e.data);
-        scrollToBottom();
-      });
-
-      source.addEventListener("step", (e) => {
-        const d = JSON.parse(e.data);
-        if (d.tool) appendLog("🔧 调用 " + d.tool + "：" + d.input);
-        if (d.result) appendLog("↩️ 返回：" + d.result);
-      });
-
-      source.addEventListener("done", (e) => {
-        assistantEl.classList.remove("typing");
-        assistantEl.textContent = JSON.parse(e.data);
-        finish();
-      });
-
-      source.addEventListener("error", (e) => {
-        assistantEl.classList.remove("typing");
-        if (e.data) {
-          assistantEl.textContent = JSON.parse(e.data);
-        } else {
-          assistantEl.textContent = "连接中断，请重试。";
-        }
-        finish();
-      });
+        source.addEventListener("meta", (e) => {
+          const d = JSON.parse(e.data);
+          if (d.session_id) { currentSessionId = d.session_id; refreshSessions(); }
+        });
+        source.addEventListener("step", (e) => {
+          const d = JSON.parse(e.data);
+          if (d.tool) addThinkingLine(node, "🔧 调用 " + d.tool + "：" + d.input, "t-tool");
+          if (d.result) addThinkingLine(node, "↩️ 返回：" + d.result, "t-result");
+          setTyping(node, false);
+        });
+        source.addEventListener("token", (e) => {
+          node.raw += JSON.parse(e.data);
+          setTyping(node, false);
+          scheduleRender(node);
+        });
+        source.addEventListener("done", (e) => {
+          node.raw = JSON.parse(e.data);
+          node.answer.innerHTML = renderMarkdown(node.raw);
+          setTyping(node, false);
+          finish();
+        });
+        source.addEventListener("error", (e) => {
+          setTyping(node, false);
+          const msg = e.data ? JSON.parse(e.data) : "连接中断，请重试。";
+          node.raw = msg;
+          node.answer.innerHTML = renderMarkdown(msg);
+          node.el.classList.add("error");
+          finish();
+        });
+      } catch (err) {
+        finish("连接失败：" + err.message);
+      }
     }
 
     sendBtn.addEventListener("click", sendMessage);
@@ -219,6 +475,13 @@
         sendMessage();
       }
     });
+    inputEl.addEventListener("input", () => {
+      inputEl.style.height = "auto";
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + "px";
+    });
+
+    document.getElementById("newSession").addEventListener("click", newSession);
+    refreshSessions();
   </script>
 </body>
 </html>

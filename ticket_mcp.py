@@ -34,6 +34,9 @@ def _connect():
         database=conf.database,
         charset="utf8mb4",
         cursorclass=DictCursor,
+        connect_timeout=5,
+        read_timeout=10,
+        write_timeout=10,
     )
 
 

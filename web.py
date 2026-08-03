@@ -1,7 +1,8 @@
-"""Web 服务：FastAPI + SSE 流式聊天。
+"""Web 服务：FastAPI + SSE 流式聊天 + 会话管理。
 
 启动时自动拉起 3 个 MCP 服务子进程并等待就绪，关闭时回收。
-前端为 static/index.html（单文件），聊天接口为 GET /api/chat/stream。
+前端为 static/index.html（单文件）；聊天接口为 GET /api/chat/stream，
+会话与对话历史保存在 MySQL（memory 模块），记忆读写失败不影响回答。
 """
 
 import asyncio
@@ -13,16 +14,17 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import requests
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_core.callbacks import BaseCallbackHandler
 
 from agent import get_agent, run_with_callbacks
 from config import Config
+import memory
 
 conf = Config()
 ROOT = Path(__file__).resolve().parent
@@ -134,21 +136,123 @@ async def api_health():
     return {"status": "ok"}
 
 
+# ==================== 会话管理 API ====================
+
+
+@app.get("/api/sessions")
+def list_sessions():
+    """会话列表（按最近更新排序）。"""
+    try:
+        return {"sessions": memory.list_sessions()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"读取会话列表失败：{exc}")
+
+
+@app.post("/api/sessions")
+def create_session():
+    """新建会话。"""
+    try:
+        return {"id": memory.create_session()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"创建会话失败：{exc}")
+
+
+@app.get("/api/sessions/{session_id}/messages")
+def session_messages(session_id: int):
+    """获取某会话的全部消息。"""
+    try:
+        if not memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="会话不存在")
+        return {"messages": memory.get_session_messages(session_id)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"读取会话消息失败：{exc}")
+
+
+@app.delete("/api/sessions/{session_id}")
+def delete_session_api(session_id: int):
+    """删除会话及其消息。"""
+    try:
+        if not memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="会话不存在")
+        memory.delete_session(session_id)
+        return {"ok": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"删除会话失败：{exc}")
+
+
+# ==================== 聊天（SSE） ====================
+
+
+def _resolve_session(session_id: Optional[int]) -> int:
+    """确定会话：有 id 且存在则复用，否则新建。"""
+    if session_id is not None:
+        try:
+            if memory.get_session(session_id):
+                return session_id
+        except Exception:
+            pass
+    return memory.create_session()
+
+
 @app.get("/api/chat/stream")
-async def chat_stream(message: str = Query(..., description="用户问题")):
+async def chat_stream(
+    message: str = Query(..., description="用户问题"),
+    session_id: Optional[int] = Query(None, description="会话ID，缺省自动新建"),
+):
     """SSE 流式聊天接口。
 
-    事件类型：step（工具调用进度）、token（LLM 增量）、
+    事件类型：meta（会话信息）、step（工具调用进度）、token（LLM 增量）、
     done（最终答案）、error（异常信息）。
+    对话历史自动注入上下文，消息与意图写入数据库（失败不影响回答）。
     """
+    try:
+        sid = _resolve_session(session_id)
+    except Exception as exc:
+        return StreamingResponse(
+            _sse_error(f"会话初始化失败：{exc}"),
+            media_type="text/event-stream",
+        )
+
+    # 读取最近对话历史（容错：读不到就忽略）
+    history_text = ""
+    try:
+        history_text = memory.format_history(
+            memory.get_recent_messages(sid, memory.MEMORY_MAX_MESSAGES)
+        )
+    except Exception as exc:
+        print(f"[web] 读取会话历史失败（忽略）：{exc}")
+
     queue: "asyncio.Queue[Tuple[str, Any]]" = asyncio.Queue()
     loop = asyncio.get_running_loop()
     handler = AgentStreamHandler(queue, loop)
 
+    def _save_conversation(answer: str, tool_names: list) -> None:
+        """保存会话消息与查询意图（失败仅告警，不影响回答）。"""
+        try:
+            if not memory.get_session_messages(sid):  # 首条消息时设置标题
+                memory.update_session_title(sid, message[:20])
+            memory.add_message(sid, "user", message)
+            memory.add_message(sid, "assistant", answer)
+            memory.record_query_history(
+                memory.intent_from_tools(tool_names), message, sid
+            )
+        except Exception as exc:
+            print(f"[web] 保存会话历史失败（忽略）：{exc}")
+
     def _run_agent() -> None:
         try:
-            answer = run_with_callbacks(message, [handler])
+            answer, tool_names = run_with_callbacks(
+                message, [handler], chat_history=history_text
+            )
+            # 先通知前端完成，落库放到后台线程（避免数据库卡住拖垮前端）
             loop.call_soon_threadsafe(queue.put_nowait, ("done", answer))
+            threading.Thread(
+                target=_save_conversation, args=(answer, tool_names), daemon=True
+            ).start()
         except Exception as exc:
             loop.call_soon_threadsafe(
                 queue.put_nowait, ("error", f"智能体执行出错：{exc}")
@@ -156,14 +260,23 @@ async def chat_stream(message: str = Query(..., description="用户问题")):
 
     thread = threading.Thread(target=_run_agent, daemon=True)
     thread.start()
+    started_at = time.time()
+    MAX_RESPONSE_SECONDS = 300
 
     async def event_generator():
-        yield 'event: meta\ndata: {"status": "connected"}\n\n'
+        yield (
+            'event: meta\n'
+            f'data: {json.dumps({"status": "connected", "session_id": sid}, ensure_ascii=False)}\n\n'
+        )
         while True:
             try:
                 event, payload = await asyncio.wait_for(queue.get(), timeout=30)
             except asyncio.TimeoutError:
                 if not thread.is_alive():
+                    break
+                if time.time() - started_at > MAX_RESPONSE_SECONDS:
+                    data = json.dumps("响应超时，请重试。", ensure_ascii=False)
+                    yield f"event: error\ndata: {data}\n\n"
                     break
                 yield ": keepalive\n\n"  # 保持连接
                 continue
@@ -177,6 +290,14 @@ async def chat_stream(message: str = Query(..., description="用户问题")):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _sse_error(message: str):
+    """生成一个直接返回 error 事件的 SSE 生成器。"""
+    async def gen():
+        yield 'event: error\n'
+        yield f'data: {json.dumps(message, ensure_ascii=False)}\n\n'
+    return gen()
 
 
 if __name__ == "__main__":

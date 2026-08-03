@@ -47,12 +47,23 @@ def _build_tool(url: str, info: Dict[str, Any]) -> Tool:
         start, end = text.find("{"), text.rfind("}")
         if start != -1 and end != -1 and end > start:
             text = text[start : end + 1]
-        try:
-            params = json.loads(text)
-            if isinstance(params, dict):
-                return params
-        except json.JSONDecodeError:
-            pass
+        # 兼容全角标点（模型可能输出 ，： “” 等）
+        candidates = [text]
+        normalized = (
+            text.replace("，", ",")
+            .replace("：", ":")
+            .replace("“", '"')
+            .replace("”", '"')
+        )
+        if normalized != text:
+            candidates.append(normalized)
+        for candidate in candidates:
+            try:
+                params = json.loads(candidate)
+                if isinstance(params, dict):
+                    return params
+            except json.JSONDecodeError:
+                continue
         # 兜底：非 JSON 时按单参数处理
         first_param = next(iter(properties), "input")
         return {first_param: text}

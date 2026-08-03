@@ -15,6 +15,7 @@ from typing import Any, List
 from langchain.agents import AgentExecutor, create_react_agent
 from langchain.agents.output_parsers import ReActSingleInputOutputParser
 from langchain_core.agents import AgentFinish, AgentStep
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.exceptions import OutputParserException
 from langchain_core.prompts import PromptTemplate
 from langchain_deepseek import ChatDeepSeek
@@ -45,6 +46,9 @@ Final Answer: 用中文清晰、友好地总结结果。若涉及预订，请说
 - 预订/查询工具返回成功信息（如【模拟预订成功】）后，必须立即输出 Final Answer，禁止再次调用任何工具
 - 重复执行完全相同的工具调用是错误的，系统会拦截并提示；看到该提示时必须立即输出 Final Answer
 
+对话历史（可从中推断用户的意图，例如常去城市、出行偏好等；若为空则忽略）：
+{chat_history}
+
 可用工具：
 {tools}
 
@@ -72,6 +76,8 @@ class LenientReActOutputParser(ReActSingleInputOutputParser):
     """
 
     def parse(self, text: str) -> Any:
+        # 模型偶尔输出全角冒号（Thought：/Action：/Final Answer：），先归一化为 ASCII
+        text = text.replace("：", ":")
         try:
             return super().parse(text)
         except OutputParserException:
@@ -84,6 +90,23 @@ class LenientReActOutputParser(ReActSingleInputOutputParser):
             if cleaned:
                 return AgentFinish({"output": cleaned}, text)
             raise
+
+
+class _ToolCollector(BaseCallbackHandler):
+    """收集本次运行中实际调用的工具名（用于意图记录）。"""
+
+    def __init__(self):
+        super().__init__()
+        self.tool_names: List[str] = []
+
+    def on_tool_start(self, serialized, input_str, **kwargs):
+        name = (
+            serialized.get("name", "?")
+            if isinstance(serialized, dict)
+            else str(serialized)
+        )
+        if name != "_Exception":
+            self.tool_names.append(name)
 
 
 class DedupAgentExecutor(AgentExecutor):
@@ -149,6 +172,7 @@ def get_agent() -> AgentExecutor:
         api_base=conf.base_url,
         temperature=conf.temperature,
         streaming=conf.llm_streaming,
+        extra_body=conf.llm_extra_body,
     )
     tools = load_all_mcp_tools(conf.mcp_servers)
     if not tools:
@@ -169,10 +193,19 @@ def get_agent() -> AgentExecutor:
     )
 
 
-def run_with_callbacks(query: str, callbacks: List[Any]) -> str:
-    """运行智能体并透传 LangChain callbacks（供 SSE 流式使用）。"""
-    result = get_agent().invoke({"input": query}, config={"callbacks": callbacks})
-    return result["output"]
+def run_with_callbacks(
+    query: str,
+    callbacks: List[Any],
+    chat_history: str = "",
+) -> tuple:
+    """运行智能体并透传 callbacks；返回 (最终回答, 实际调用的工具名列表)。"""
+    collector = _ToolCollector()
+    merged = [collector] + list(callbacks) if callbacks else [collector]
+    result = get_agent().invoke(
+        {"input": query, "chat_history": chat_history},
+        config={"callbacks": merged},
+    )
+    return result["output"], collector.tool_names
 
 
 if __name__ == "__main__":

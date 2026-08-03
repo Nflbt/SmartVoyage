@@ -130,6 +130,9 @@ class Config:
         # LLM 流式输出与 ReAct 最大迭代次数
         self.llm_streaming = True
         self.llm_max_iterations = 6
+        # DeepSeek 思考模式：官方文档 https://api-docs.deepseek.com/zh-cn/guides/thinking_mode
+        # {"type": "disabled"} 关闭思考模式（减少延迟）；若需开启可改为 {"type": "enabled"}
+        self.llm_extra_body = {"thinking": {"type": "disabled"}}
 
     # 预留：按环境切换数据库配置（当前默认使用上方单环境配置）
     # def get_mysql_config(self, env):
