@@ -2,27 +2,24 @@
 
 职责：
 1. 从 config.py 读取大模型与 MCP 服务配置
-2. 拉取各 MCP 服务的 /tools schema，自建 LangChain Tool
-   （不使用 python_a2a.langchain.to_langchain_tool：其多参数工具桥接有缺陷）
+2. 通过 mcp_tools.to_langchain_tool（修复封装版）加载 MCP 工具
 3. 用 ChatDeepSeek + create_react_agent 构建 ReAct 智能体
 4. 提供 get_agent() 单例与 run_with_callbacks() 供 Web 服务调用
 """
 
-import json
 import re
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, List
 
-import requests
 from langchain.agents import AgentExecutor, create_react_agent
 from langchain.agents.output_parsers import ReActSingleInputOutputParser
 from langchain_core.agents import AgentFinish
 from langchain_core.exceptions import OutputParserException
 from langchain_core.prompts import PromptTemplate
-from langchain_core.tools import Tool
 from langchain_deepseek import ChatDeepSeek
 
 from config import Config
+from mcp_tools import load_all_mcp_tools
 
 conf = Config()
 
@@ -80,86 +77,6 @@ class LenientReActOutputParser(ReActSingleInputOutputParser):
             raise
 
 
-def _fetch_tool_infos(url: str) -> List[Dict[str, Any]]:
-    """从 MCP 服务拉取工具 schema 列表。"""
-    resp = requests.get(f"{url}/tools", timeout=5)
-    resp.raise_for_status()
-    return resp.json()
-
-
-def _build_tool(url: str, info: Dict[str, Any]) -> Tool:
-    """根据 MCP 工具 schema 构建 LangChain Tool。
-
-    使用单输入 Tool：ReAct 标准格式下 Action Input 是 JSON 字符串，
-    func 内自行 json.loads 后调用 MCP 服务，避免 langchain 对
-    StructuredTool 字符串输入只按首个参数处理的缺陷。
-    """
-    name = info["name"]
-    base_description = info.get("description") or name
-    schema = info.get("parameters") or {}
-    properties = schema.get("properties", {})
-    param_desc = ", ".join(
-        f"{p}({meta.get('type', 'string')})" for p, meta in properties.items()
-    )
-    description = f"{base_description}。参数：{param_desc or '无参数'}"
-
-    def _parse_input(action_input: Any) -> Dict[str, Any]:
-        """把 ReAct 传来的 Action Input 统一解析成参数字典。"""
-        if isinstance(action_input, dict):
-            return action_input
-        text = str(action_input).strip()
-        start, end = text.find("{"), text.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            text = text[start : end + 1]
-        try:
-            params = json.loads(text)
-            if isinstance(params, dict):
-                return params
-        except json.JSONDecodeError:
-            pass
-        # 兜底：非 JSON 时按单参数处理
-        first_param = next(iter(properties), "input")
-        return {first_param: text}
-
-    def tool_func(action_input: Any) -> str:
-        try:
-            params = _parse_input(action_input)
-            resp = requests.post(f"{url}/tools/{name}", json=params, timeout=10)
-            if resp.status_code != 200:
-                return f"调用 MCP 工具失败：HTTP {resp.status_code} - {resp.text}"
-            data = resp.json()
-            if data.get("is_error") or data.get("isError"):
-                return f"工具执行出错：{json.dumps(data, ensure_ascii=False)}"
-            content = data.get("content") or []
-            if content and isinstance(content, list) and "text" in content[0]:
-                return content[0]["text"]
-            return json.dumps(data, ensure_ascii=False)
-        except Exception as exc:  # 工具失败时返回错误文本，交由 LLM 处理
-            return f"调用工具 {name} 失败：{exc}"
-
-    return Tool(
-        name=name,
-        description=description,
-        func=tool_func,
-    )
-
-
-def _load_all_tools() -> List[Tool]:
-    """加载全部 MCP 服务的工具。"""
-    tools: List[Tool] = []
-    for server_name, cfg in conf.mcp_servers.items():
-        try:
-            infos = _fetch_tool_infos(cfg["url"])
-        except Exception as exc:
-            raise RuntimeError(
-                f"MCP 服务 [{server_name}] 连接失败：{cfg['url']}，请确认服务已启动。"
-                f"原始错误：{exc}"
-            ) from exc
-        for info in infos:
-            tools.append(_build_tool(cfg["url"], info))
-    return tools
-
-
 @lru_cache(maxsize=1)
 def get_agent() -> AgentExecutor:
     """构建（并缓存）ReAct 智能体。"""
@@ -170,7 +87,7 @@ def get_agent() -> AgentExecutor:
         temperature=conf.temperature,
         streaming=conf.llm_streaming,
     )
-    tools = _load_all_tools()
+    tools = load_all_mcp_tools(conf.mcp_servers)
     if not tools:
         raise RuntimeError("未从任何 MCP 服务加载到工具，请检查 MCP 服务配置。")
     prompt = PromptTemplate.from_template(REACT_PROMPT)
