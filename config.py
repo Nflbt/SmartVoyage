@@ -100,6 +100,7 @@ class Config:
             "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings"
         )
         self.embedding_api_key = os.getenv("DASHSCOPE_API_KEY")
+        self.embedding_model = "qwen3.7-text-embedding"
         self.embedding_dim = 1024
 
         # ===== 旅游智能体 MVP 配置 =====

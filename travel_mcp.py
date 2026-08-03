@@ -1,11 +1,27 @@
-"""旅游 MCP 服务：租车、旅游团、保险的查询与预订（MVP 模拟实现）。
+"""旅游 MCP 服务：租车/保险查询（MySQL）+ 旅游团查询（Milvus 向量检索）+ 预订（模拟）。
 
-使用 python_a2a.mcp.FastMCP 构建，作为独立 FastAPI 服务运行，
-端口等配置从 config.py 的 MCP_SERVERS 中读取。
+- query_car_rental / query_insurance：从 travel_rag 数据库读取真实数据
+- query_tour_group：将查询文本用 DashScope text-embedding-v3 转成 1024 维向量，
+  再到 Milvus（collection=tour_groups）做向量检索
+- 预订工具保持 MVP 风格：print + 返回模拟字符串
+- 数据库/Milvus/embedding 配置均读取自 config.py
 """
+
+import json
+import os
+import warnings
+from datetime import datetime, timedelta
+
+import pymysql
+import requests
+from pymilvus import MilvusClient
+from pymysql.cursors import DictCursor
 
 from config import Config
 from python_a2a.mcp import FastMCP
+
+# pymilvus 自带的 protobuf 版本提示与功能无关，仅屏蔽告警
+warnings.filterwarnings("ignore", message="Protobuf gencode version.*")
 
 conf = Config()
 _service_conf = conf.mcp_servers["travel"]
@@ -17,60 +33,228 @@ server = FastMCP(
 )
 
 
+# ==================== MySQL ====================
+
+
+def _connect():
+    """创建 MySQL 连接（配置来自 config.py）。"""
+    return pymysql.connect(
+        host=conf.host,
+        port=3306,
+        user=conf.user,
+        password=conf.password,
+        database=conf.database,
+        charset="utf8mb4",
+        cursorclass=DictCursor,
+    )
+
+
+def _fetch_rows(sql: str, params: tuple) -> list:
+    """执行查询并返回 dict 列表。"""
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
+def _parse_date(text: str) -> str:
+    """把用户输入的日期解析为 YYYY-MM-DD，空值默认当天。"""
+    if not text or not str(text).strip():
+        return datetime.now().strftime("%Y-%m-%d")
+    s = str(text).strip().replace("年", "-").replace("月", "-").replace("日", "")
+    if s in ("今天", "今日"):
+        return datetime.now().strftime("%Y-%m-%d")
+    if s == "明天":
+        return (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+    if s == "后天":
+        return (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d")
+    parts = s.split("-")
+    if len(parts) == 2:  # 只给了月-日时补上当前年份
+        s = f"{datetime.now().year}-{s}"
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return s
+
+
+# ==================== Embedding / Milvus ====================
+
+
+def _embed(texts) -> list:
+    """调用 DashScope text-embedding-v3 生成向量。"""
+    api_key = conf.embedding_api_key or os.getenv("DASHSCOPE_API_KEY")
+    if not api_key:
+        raise ValueError("缺少 DASHSCOPE_API_KEY")
+    resp = requests.post(
+        conf.embedding_url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": conf.embedding_model,
+            "input": texts,
+            "dimensions": conf.embedding_dim,
+        },
+        timeout=30,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if "data" not in data:
+        raise ValueError(f"embedding 接口返回异常：{data}")
+    return [item["embedding"] for item in data["data"]]
+
+
+def _milvus_client() -> MilvusClient:
+    return MilvusClient(
+        uri=f"http://{conf.milvus_host}:{conf.milvus_port}",
+        timeout=10,
+    )
+
+
+def _search_tour_groups(query_text: str, city: str = "", limit: int = 10) -> list:
+    """向量检索旅游团（按城市过滤），返回原始 hits 列表。"""
+    vector = _embed([query_text])[0]
+    client = _milvus_client()
+    output_fields = [
+        "tour_name", "city", "days", "price", "agency",
+        "rating", "highlights", "departure_dates",
+    ]
+    expr = f'city == "{city}"' if city else None
+    return client.search(
+        collection_name=conf.tour_group_collection,
+        data=[vector],
+        limit=limit,
+        filter=expr,
+        output_fields=output_fields,
+    )[0]
+
+
+def _tour_dates(hit: dict) -> list:
+    """解析旅游团的出发日期列表。"""
+    try:
+        dates = json.loads(hit["entity"].get("departure_dates") or "[]")
+        return [str(d) for d in dates] if isinstance(dates, list) else []
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
+def _format_tour_hit(hit: dict) -> str:
+    """格式化单条旅游团结果。"""
+    e = hit["entity"]
+    date_str = "、".join(_tour_dates(hit)[:3]) or "-"
+    return (
+        f"{e['tour_name']}（{e['city']} {e['days']}天 ¥{e['price']:.0f}）"
+        f"{e['agency']} 评分{e['rating']:.1f}\n"
+        f"  出发日期：{date_str}\n"
+        f"  亮点：{e['highlights']}"
+    )
+
+
+# ==================== 工具 ====================
+
+
 @server.tool()
-def query_car_rental(city: str, date: str) -> str:
-    """查询指定城市、指定日期的租车信息。
+def query_car_rental(city: str, date: str = "") -> str:
+    """查询指定城市、指定日期的租车信息（数据库）。
 
     Args:
         city: 取车城市，如：成都
-        date: 取车日期，格式 YYYY-MM-DD
+        date: 取车日期，可选，缺省为当天；支持 YYYY-MM-DD、今天/明天/8月1日 等写法
 
     Returns:
-        模拟的租车列表字符串。
+        租车列表字符串；无数据时给出提示。
     """
-    print(f"[travel_mcp] query_car_rental(city={city}, date={date})")
-    return (
-        f"【模拟租车】{city}，{date}：\n"
-        "神州租车 丰田卡罗拉 经济型 ¥168/天 余15辆\n"
-        "一嗨租车 比亚迪秦Plus 经济型 ¥148/天 余16辆"
+    target = _parse_date(date)
+    print(
+        f"[travel_mcp] query_car_rental(city={city}, "
+        f"date={date or '(默认今天)'} -> {target})"
     )
+    try:
+        rows = _fetch_rows(
+            "SELECT * FROM car_rentals WHERE pickup_city=%s AND pickup_date=%s "
+            "ORDER BY price_per_day",
+            (city, target),
+        )
+        if not rows:
+            return f"未查询到 {city} 在 {target} 的租车信息。"
+        lines = [f"【租车】{city}，{target}："]
+        for r in rows:
+            lines.append(
+                f"{r['company']} {r['car_model']}（{r['car_type']}）"
+                f" ¥{r['price_per_day']:.2f}/天 余{r['total_available']}辆 "
+                f"{r['transmission']} {r['seats']}座 押金¥{r['deposit']:.0f}"
+            )
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"租车查询失败：{exc}"
 
 
 @server.tool()
-def query_tour_group(city: str, date: str) -> str:
-    """查询指定城市、指定日期的旅游团信息。
+def query_tour_group(city: str = "", date: str = "") -> str:
+    """通过 Milvus 向量检索查询旅游团（语义搜索）。
 
     Args:
-        city: 目的地城市，如：成都
-        date: 出发日期，格式 YYYY-MM-DD
+        city: 目的地城市，可选，如：成都、丽江
+        date: 出发日期，可选，缺省不限；支持 YYYY-MM-DD、今天/明天/8月1日 等写法
 
     Returns:
-        模拟的旅游团列表字符串。
+        与查询最相关的旅游团列表字符串。
     """
-    print(f"[travel_mcp] query_tour_group(city={city}, date={date})")
-    return (
-        f"【模拟旅游团】{city}，{date}：\n"
-        "成都经典4日游 成人 ¥1880/人 余位12\n"
-        "九寨沟深度5日游 成人 ¥2980/人 余位8"
+    target = _parse_date(date) if date else ""
+    query_text = " ".join(x for x in [city, target, "旅游团"] if x) or "旅游团"
+    print(
+        f"[travel_mcp] query_tour_group(city={city or '不限'}, "
+        f"date={date or '不限'} -> 向量检索：{query_text})"
     )
+    try:
+        hits = _search_tour_groups(query_text, city)
+        if target:  # departure_dates 为 VARCHAR，Milvus 不支持 json_contains，Python 侧过滤
+            matched = [h for h in hits if target in _tour_dates(h)]
+            if matched:
+                hits = matched[:5]
+            else:
+                lines = [f"未找到 {city or '该城市'} 在 {target} 出发的旅游团，以下是相近推荐："]
+                lines.extend(_format_tour_hit(h) for h in hits[:5])
+                return "\n".join(lines)
+        else:
+            hits = hits[:5]
+        if not hits:
+            return f"未检索到与“{query_text}”相关的旅游团。"
+        lines = [f"【旅游团】与“{query_text}”最相关："]
+        for hit in hits:
+            lines.append(_format_tour_hit(hit))
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"旅游团查询失败：{exc}"
 
 
 @server.tool()
 def query_insurance(insurance_type: str) -> str:
-    """查询指定类型的旅行保险产品。
+    """查询指定类型的旅行保险产品（数据库）。
 
     Args:
         insurance_type: 保险类型，如：综合型、意外型、医疗型、境外型
 
     Returns:
-        模拟的保险产品列表字符串。
+        保险产品列表字符串；无数据时给出提示。
     """
     print(f"[travel_mcp] query_insurance(insurance_type={insurance_type})")
-    return (
-        f"【模拟保险】{insurance_type}：\n"
-        "平安旅行综合保障计划 ¥88/7天 意外50万+医疗10万\n"
-        "中国人寿尊享旅行计划 ¥168/7天 意外100万+医疗20万"
-    )
+    try:
+        rows = _fetch_rows(
+            "SELECT * FROM insurances WHERE insurance_type=%s ORDER BY price",
+            (insurance_type,),
+        )
+        if not rows:
+            return f"未查询到 {insurance_type} 类型的保险产品。"
+        lines = [f"【保险】{insurance_type}："]
+        for r in rows:
+            lines.append(
+                f"{r['name']}（{r['company']}）¥{r['price']:.2f}/{r['duration_days']}天 "
+                f"最高赔付¥{r['max_coverage']:.0f}\n  保障：{r['coverage']}"
+            )
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"保险查询失败：{exc}"
 
 
 @server.tool()
@@ -108,7 +292,7 @@ def book_tour_group(tour_id: str, passenger_name: str) -> str:
     """预订旅游团（模拟）。
 
     Args:
-        tour_id: 旅游团编号，如：CT-001
+        tour_id: 旅游团编号，如：SC001
         passenger_name: 参团人姓名
 
     Returns:

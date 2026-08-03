@@ -7,13 +7,14 @@
 4. 提供 get_agent() 单例与 run_with_callbacks() 供 Web 服务调用
 """
 
+import json
 import re
 from functools import lru_cache
 from typing import Any, List
 
 from langchain.agents import AgentExecutor, create_react_agent
 from langchain.agents.output_parsers import ReActSingleInputOutputParser
-from langchain_core.agents import AgentFinish
+from langchain_core.agents import AgentFinish, AgentStep
 from langchain_core.exceptions import OutputParserException
 from langchain_core.prompts import PromptTemplate
 from langchain_deepseek import ChatDeepSeek
@@ -41,6 +42,8 @@ Final Answer: 用中文清晰、友好地总结结果。若涉及预订，请说
 - 若用户询问"交通/出行方式"等宽泛需求，请按顺序各调用一次 query_flight、query_train（不要重复），随后立即给出 Final Answer
 - 当 Observation 已提供回答所需的信息时，必须立刻输出 Final Answer，不得继续调用工具
 - 每一步输出必须以 "Thought:" 开头；最终回答必须严格以 "Final Answer:" 前缀输出正文，禁止直接输出回答文本
+- 预订/查询工具返回成功信息（如【模拟预订成功】）后，必须立即输出 Final Answer，禁止再次调用任何工具
+- 重复执行完全相同的工具调用是错误的，系统会拦截并提示；看到该提示时必须立即输出 Final Answer
 
 可用工具：
 {tools}
@@ -53,6 +56,12 @@ Final Answer: 用中文清晰、友好地总结结果。若涉及预订，请说
 问题：{input}
 思考过程：
 {agent_scratchpad}"""
+
+
+REPEAT_OBSERVATION = (
+    "【重复调用拦截】该工具及参数已执行过（结果见上文），"
+    "禁止再次调用；请立即输出 Final Answer。"
+)
 
 
 class LenientReActOutputParser(ReActSingleInputOutputParser):
@@ -77,6 +86,60 @@ class LenientReActOutputParser(ReActSingleInputOutputParser):
             raise
 
 
+class DedupAgentExecutor(AgentExecutor):
+    """ReAct 执行器：拦截完全相同参数的重复工具调用。
+
+    deepseek 推理模型有时会对同一动作重复执行多次；这里对
+    （工具名, 归一化参数）与本次运行中已执行过的调用完全相同时，
+    不再真正执行工具，而是返回提示观察，
+    促使模型尽快输出 Final Answer。
+    """
+
+    @staticmethod
+    def _normalize(tool_input: Any) -> str:
+        """把 Action Input 归一化，便于比对是否重复。"""
+        if isinstance(tool_input, str):
+            text = tool_input.strip()
+            start, end = text.find("{"), text.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                try:
+                    return json.dumps(
+                        json.loads(text[start : end + 1]), sort_keys=True
+                    )
+                except json.JSONDecodeError:
+                    pass
+            return text
+        return str(tool_input)
+
+    def _call(self, inputs, run_manager=None):
+        """每次调用开始时清空“已执行工具”记录。"""
+        object.__setattr__(self, "_seen_actions", set())
+        return super()._call(inputs, run_manager)
+
+    def _perform_agent_action(
+        self,
+        name_to_tool_map,
+        color_mapping,
+        agent_action,
+        run_manager=None,
+    ):
+        """在真正执行工具之前拦截完全相同的重复调用。"""
+        seen = getattr(self, "_seen_actions", None)
+        if seen is None:
+            seen = set()
+            object.__setattr__(self, "_seen_actions", seen)
+        key = (agent_action.tool, self._normalize(agent_action.tool_input))
+        if agent_action.tool != "_Exception" and key in seen:
+            return AgentStep(action=agent_action, observation=REPEAT_OBSERVATION)
+        seen.add(key)
+        return super()._perform_agent_action(
+            name_to_tool_map,
+            color_mapping,
+            agent_action,
+            run_manager,
+        )
+
+
 @lru_cache(maxsize=1)
 def get_agent() -> AgentExecutor:
     """构建（并缓存）ReAct 智能体。"""
@@ -97,7 +160,7 @@ def get_agent() -> AgentExecutor:
         prompt=prompt,
         output_parser=LenientReActOutputParser(),
     )
-    return AgentExecutor(
+    return DedupAgentExecutor(
         agent=agent,
         tools=tools,
         verbose=True,

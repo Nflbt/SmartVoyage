@@ -1,8 +1,15 @@
-"""票务 MCP 服务：机票、火车票、演唱会门票的查询与预订（MVP 模拟实现）。
+"""票务 MCP 服务：机票、火车票、演唱会门票查询（MySQL 数据库）+ 预订（模拟）。
 
-使用 python_a2a.mcp.FastMCP 构建，作为独立 FastAPI 服务运行，
-端口等配置从 config.py 的 MCP_SERVERS 中读取。
+查询工具从 travel_rag 数据库读取真实数据：
+- flight_tickets / train_tickets / concert_tickets 三张表
+- 数据库连接信息（主机/账号/密码/库名）读取自 config.py
+预订工具保持 MVP 风格：print + 返回模拟字符串。
 """
+
+from datetime import datetime, timedelta
+
+import pymysql
+from pymysql.cursors import DictCursor
 
 from config import Config
 from python_a2a.mcp import FastMCP
@@ -13,73 +20,164 @@ _service_conf = conf.mcp_servers["ticket"]
 server = FastMCP(
     name="ticket-mcp",
     version="1.0.0",
-    description="票务 MCP 服务：机票、火车票、演唱会门票的查询与预订。",
+    description="票务 MCP 服务：机票、火车票、演唱会门票的查询（数据库）与预订。",
 )
 
 
+def _connect():
+    """创建 MySQL 连接（配置来自 config.py）。"""
+    return pymysql.connect(
+        host=conf.host,
+        port=3306,
+        user=conf.user,
+        password=conf.password,
+        database=conf.database,
+        charset="utf8mb4",
+        cursorclass=DictCursor,
+    )
+
+
+def _parse_date(text: str) -> str:
+    """把用户输入的日期解析为 YYYY-MM-DD，空值默认当天。"""
+    if not text or not str(text).strip():
+        return datetime.now().strftime("%Y-%m-%d")
+    s = str(text).strip().replace("年", "-").replace("月", "-").replace("日", "")
+    if s in ("今天", "今日"):
+        return datetime.now().strftime("%Y-%m-%d")
+    if s == "明天":
+        return (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+    if s == "后天":
+        return (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d")
+    parts = s.split("-")
+    if len(parts) == 2:  # 只给了月-日时补上当前年份
+        s = f"{datetime.now().year}-{s}"
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return s
+
+
+def _fetch_rows(sql: str, params: tuple) -> list:
+    """执行查询并返回 dict 列表。"""
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        return cur.fetchall()
+
+
 @server.tool()
-def query_flight(departure_city: str, arrival_city: str, date: str) -> str:
-    """查询指定日期的航班机票信息。
+def query_flight(departure_city: str, arrival_city: str, date: str = "") -> str:
+    """查询指定日期的航班机票信息（数据库）。
 
     Args:
         departure_city: 出发城市，如：上海
         arrival_city: 到达城市，如：南京
-        date: 日期，格式 YYYY-MM-DD
+        date: 日期，可选，缺省为当天；支持 YYYY-MM-DD、今天/明天/8月1日 等写法
 
     Returns:
-        模拟的航班列表字符串。
+        航班列表字符串；无数据时给出提示。
     """
+    target = _parse_date(date)
     print(
         f"[ticket_mcp] query_flight(departure_city={departure_city}, "
-        f"arrival_city={arrival_city}, date={date})"
+        f"arrival_city={arrival_city}, date={date or '(默认今天)'} -> {target})"
     )
-    return (
-        f"【模拟机票】{departure_city} → {arrival_city}，{date}：\n"
-        "CA4116 07:20-10:15 经济舱 ¥1580 余票12\n"
-        "MU5448 08:30-11:25 经济舱 ¥1490 余票34"
-    )
+    try:
+        rows = _fetch_rows(
+            "SELECT * FROM flight_tickets WHERE departure_city=%s AND arrival_city=%s "
+            "AND DATE(departure_time)=%s ORDER BY departure_time, flight_number, cabin_type",
+            (departure_city, arrival_city, target),
+        )
+        if not rows:
+            return (
+                f"未查询到 {departure_city} → {arrival_city} 在 {target} 的航班信息。"
+            )
+        lines = [f"【航班】{departure_city} → {arrival_city}，{target}："]
+        for r in rows:
+            dep = r["departure_time"].strftime("%H:%M")
+            arr = r["arrival_time"].strftime("%H:%M")
+            lines.append(
+                f"{r['flight_number']} {dep}-{arr} {r['cabin_type']} "
+                f"¥{r['price']:.2f} 余票{r['remaining_seats']}"
+            )
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"航班查询失败：{exc}"
 
 
 @server.tool()
-def query_train(departure_city: str, arrival_city: str, date: str) -> str:
-    """查询指定日期的火车票信息。
+def query_train(departure_city: str, arrival_city: str, date: str = "") -> str:
+    """查询指定日期的火车票信息（数据库）。
 
     Args:
         departure_city: 出发城市，如：上海
         arrival_city: 到达城市，如：南京
-        date: 日期，格式 YYYY-MM-DD
+        date: 日期，可选，缺省为当天；支持 YYYY-MM-DD、今天/明天/8月1日 等写法
 
     Returns:
-        模拟的火车班次列表字符串。
+        火车班次列表字符串；无数据时给出提示。
     """
+    target = _parse_date(date)
     print(
         f"[ticket_mcp] query_train(departure_city={departure_city}, "
-        f"arrival_city={arrival_city}, date={date})"
+        f"arrival_city={arrival_city}, date={date or '(默认今天)'} -> {target})"
     )
-    return (
-        f"【模拟火车票】{departure_city} → {arrival_city}，{date}：\n"
-        "G351 06:30-14:45 二等座 ¥796 余票128\n"
-        "G349 08:00-16:20 二等座 ¥796 余票67"
-    )
+    try:
+        rows = _fetch_rows(
+            "SELECT * FROM train_tickets WHERE departure_city=%s AND arrival_city=%s "
+            "AND DATE(departure_time)=%s ORDER BY departure_time, train_number, seat_type",
+            (departure_city, arrival_city, target),
+        )
+        if not rows:
+            return (
+                f"未查询到 {departure_city} → {arrival_city} 在 {target} 的火车票信息。"
+            )
+        lines = [f"【火车票】{departure_city} → {arrival_city}，{target}："]
+        for r in rows:
+            dep = r["departure_time"].strftime("%H:%M")
+            arr = r["arrival_time"].strftime("%H:%M")
+            lines.append(
+                f"{r['train_number']} {dep}-{arr} {r['seat_type']} "
+                f"¥{r['price']:.2f} 余票{r['remaining_seats']}"
+            )
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"火车票查询失败：{exc}"
 
 
 @server.tool()
-def query_concert(city: str, date: str) -> str:
-    """查询指定城市、指定日期的演唱会门票信息。
+def query_concert(city: str, date: str = "") -> str:
+    """查询指定城市、指定日期的演唱会门票信息（数据库）。
 
     Args:
-        city: 城市名称，如：成都
-        date: 日期，格式 YYYY-MM-DD
+        city: 城市名称，如：南京、上海、成都
+        date: 日期，可选，缺省为当天；支持 YYYY-MM-DD、今天/明天/8月1日 等写法
 
     Returns:
-        模拟的演唱会列表字符串。
+        演唱会列表字符串；无数据时给出提示。
     """
-    print(f"[ticket_mcp] query_concert(city={city}, date={date})")
-    return (
-        f"【模拟演唱会】{city}，{date}：\n"
-        "薛之谦《天外来物》成都站 19:00 VIP内场 ¥1680 余票89\n"
-        "邓紫棋《I AM GLORIA》成都站 19:30 看台A区 ¥880 余票1234"
+    target = _parse_date(date)
+    print(
+        f"[ticket_mcp] query_concert(city={city}, "
+        f"date={date or '(默认今天)'} -> {target})"
     )
+    try:
+        rows = _fetch_rows(
+            "SELECT * FROM concert_tickets WHERE city=%s AND DATE(start_time)=%s "
+            "ORDER BY start_time, artist, ticket_type",
+            (city, target),
+        )
+        if not rows:
+            return f"未查询到 {city} 在 {target} 的演唱会信息。"
+        lines = [f"【演唱会】{city}，{target}："]
+        for r in rows:
+            start = r["start_time"].strftime("%H:%M")
+            lines.append(
+                f"{r['artist']} 演唱会（{r['venue']}）{start} {r['ticket_type']} "
+                f"¥{r['price']:.2f} 余票{r['remaining_seats']}"
+            )
+        return "\n".join(lines)
+    except Exception as exc:
+        return f"演唱会查询失败：{exc}"
 
 
 @server.tool()
