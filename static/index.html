@@ -126,6 +126,7 @@
     .thinking-body div { padding: 2px 0; word-break: break-all; }
     .thinking-body .t-tool { color: #0c4a6e; }
     .thinking-body .t-result { color: #64748b; }
+    .thinking-body .t-warn { color: #b45309; }
     .typing::after { content: "▌"; animation: blink 1s steps(2) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
 
@@ -437,6 +438,7 @@
         source.addEventListener("meta", (e) => {
           const d = JSON.parse(e.data);
           if (d.session_id) { currentSessionId = d.session_id; refreshSessions(); }
+          if (d.warning) addThinkingLine(node, "⚠️ " + d.warning, "t-warn");
         });
         source.addEventListener("step", (e) => {
           const d = JSON.parse(e.data);

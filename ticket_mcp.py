@@ -104,7 +104,8 @@ def query_flight(departure_city: str, arrival_city: str, date: str = "") -> str:
             )
         return "\n".join(lines)
     except Exception as exc:
-        return f"航班查询失败：{exc}"
+        print(f"[ticket_mcp] 航班查询异常：{exc}")
+        return "航班查询服务暂时不可用（数据库连接失败），请稍后重试。"
 
 
 @server.tool()
@@ -144,7 +145,8 @@ def query_train(departure_city: str, arrival_city: str, date: str = "") -> str:
             )
         return "\n".join(lines)
     except Exception as exc:
-        return f"火车票查询失败：{exc}"
+        print(f"[ticket_mcp] 火车票查询异常：{exc}")
+        return "火车票查询服务暂时不可用（数据库连接失败），请稍后重试。"
 
 
 @server.tool()
@@ -180,7 +182,8 @@ def query_concert(city: str, date: str = "") -> str:
             )
         return "\n".join(lines)
     except Exception as exc:
-        return f"演唱会查询失败：{exc}"
+        print(f"[ticket_mcp] 演唱会查询异常：{exc}")
+        return "演唱会查询服务暂时不可用（数据库连接失败），请稍后重试。"
 
 
 @server.tool()

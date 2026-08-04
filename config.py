@@ -114,22 +114,31 @@ class Config:
         self.embedding_dim = int(os.getenv("EMBEDDING_DIM", "1024"))
 
         # ===== 旅游智能体 MVP 配置 =====
-        # MCP 服务：每个服务一个文件，独立 HTTP 端口
+        # MCP 服务：每个服务一个文件，独立 HTTP 端口（.env: *_MCP_URL / *_MCP_PORT）
+        _weather_port = int(os.getenv("WEATHER_MCP_PORT", "5001"))
+        _ticket_port = int(os.getenv("TICKET_MCP_PORT", "5002"))
+        _travel_port = int(os.getenv("TRAVEL_MCP_PORT", "5003"))
         self.mcp_servers = {
             "weather": {
-                "url": "http://127.0.0.1:5001",
+                "url": os.getenv(
+                    "WEATHER_MCP_URL", f"http://127.0.0.1:{_weather_port}"
+                ),
                 "file": "weather_mcp.py",
-                "port": 5001,
+                "port": _weather_port,
             },
             "ticket": {
-                "url": "http://127.0.0.1:5002",
+                "url": os.getenv(
+                    "TICKET_MCP_URL", f"http://127.0.0.1:{_ticket_port}"
+                ),
                 "file": "ticket_mcp.py",
-                "port": 5002,
+                "port": _ticket_port,
             },
             "travel": {
-                "url": "http://127.0.0.1:5003",
+                "url": os.getenv(
+                    "TRAVEL_MCP_URL", f"http://127.0.0.1:{_travel_port}"
+                ),
                 "file": "travel_mcp.py",
-                "port": 5003,
+                "port": _travel_port,
             },
         }
 

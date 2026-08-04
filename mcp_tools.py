@@ -39,6 +39,19 @@ def _build_tool(url: str, info: Dict[str, Any]) -> Tool:
     )
     description = f"{base_description}。参数：{param_desc or '无参数'}"
 
+    def _friendly_tool_error(tool_name: str, exc: Exception) -> str:
+        """把工具执行错误翻译成面向 LLM 的友好观察（原始错误打印到日志）。"""
+        msg = str(exc)
+        if "MySQL" in msg or "OperationalError" in msg or "2003" in msg:
+            return f"工具 {tool_name} 执行失败：数据库连接失败，请稍后重试。"
+        if "Milvus" in msg or "Fail connecting to server" in msg:
+            return f"工具 {tool_name} 执行失败：向量检索服务连接失败，请稍后重试。"
+        if "timed out" in msg.lower() or "Timeout" in msg:
+            return f"工具 {tool_name} 执行超时，请稍后重试。"
+        if "Connection refused" in msg or "Connect call failed" in msg:
+            return f"工具 {tool_name} 所在服务暂时不可用，请稍后重试。"
+        return f"工具 {tool_name} 执行失败，请稍后重试。"
+
     def _parse_input(action_input: Any) -> Dict[str, Any]:
         """把 ReAct 传来的 Action Input 统一解析成参数字典。"""
         if isinstance(action_input, dict):
@@ -73,16 +86,20 @@ def _build_tool(url: str, info: Dict[str, Any]) -> Tool:
             params = _parse_input(action_input)
             resp = requests.post(f"{url}/tools/{name}", json=params, timeout=10)
             if resp.status_code != 200:
-                return f"调用 MCP 工具失败：HTTP {resp.status_code} - {resp.text}"
+                return _friendly_tool_error(name, Exception(resp.text[:200]))
             data = resp.json()
             if data.get("is_error") or data.get("isError"):
-                return f"工具执行出错：{json.dumps(data, ensure_ascii=False)}"
+                return _friendly_tool_error(name, Exception(str(data)[:200]))
             content = data.get("content") or []
-            if content and isinstance(content, list) and "text" in content[0]:
-                return content[0]["text"]
+            if content and isinstance(content, list):
+                first = content[0]
+                if "text" in first:
+                    return first["text"]
+                if "error" in first:
+                    return _friendly_tool_error(name, Exception(str(first)[:200]))
             return json.dumps(data, ensure_ascii=False)
         except Exception as exc:  # 工具失败时返回错误文本，交由 LLM 处理
-            return f"调用工具 {name} 失败：{exc}"
+            return _friendly_tool_error(name, exc)
 
     return Tool(
         name=name,

@@ -189,7 +189,8 @@ def query_car_rental(city: str, date: str = "") -> str:
             )
         return "\n".join(lines)
     except Exception as exc:
-        return f"租车查询失败：{exc}"
+        print(f"[travel_mcp] 租车查询异常：{exc}")
+        return "租车查询服务暂时不可用（数据库连接失败），请稍后重试。"
 
 
 @server.tool()
@@ -228,7 +229,8 @@ def query_tour_group(city: str = "", date: str = "") -> str:
             lines.append(_format_tour_hit(hit))
         return "\n".join(lines)
     except Exception as exc:
-        return f"旅游团查询失败：{exc}"
+        print(f"[travel_mcp] 旅游团查询异常：{exc}")
+        return "旅游团查询服务暂时不可用（检索服务连接失败），请稍后重试。"
 
 
 @server.tool()
@@ -257,7 +259,8 @@ def query_insurance(insurance_type: str) -> str:
             )
         return "\n".join(lines)
     except Exception as exc:
-        return f"保险查询失败：{exc}"
+        print(f"[travel_mcp] 保险查询异常：{exc}")
+        return "保险查询服务暂时不可用（数据库连接失败），请稍后重试。"
 
 
 @server.tool()

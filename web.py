@@ -145,7 +145,7 @@ def list_sessions():
     try:
         return {"sessions": memory.list_sessions()}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"读取会话列表失败：{exc}")
+        raise HTTPException(status_code=503, detail=_friendly_error(exc))
 
 
 @app.post("/api/sessions")
@@ -154,7 +154,7 @@ def create_session():
     try:
         return {"id": memory.create_session()}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"创建会话失败：{exc}")
+        raise HTTPException(status_code=503, detail=_friendly_error(exc))
 
 
 @app.get("/api/sessions/{session_id}/messages")
@@ -167,7 +167,7 @@ def session_messages(session_id: int):
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"读取会话消息失败：{exc}")
+        raise HTTPException(status_code=503, detail=_friendly_error(exc))
 
 
 @app.delete("/api/sessions/{session_id}")
@@ -181,21 +181,56 @@ def delete_session_api(session_id: int):
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"删除会话失败：{exc}")
+        raise HTTPException(status_code=503, detail=_friendly_error(exc))
 
 
 # ==================== 聊天（SSE） ====================
 
 
-def _resolve_session(session_id: Optional[int]) -> int:
-    """确定会话：有 id 且存在则复用，否则新建。"""
+def _friendly_error(exc: Exception) -> str:
+    """把底层异常翻译成面向用户的友好提示，不直接暴露技术细节。"""
+    name = type(exc).__name__
+    msg = str(exc)
+
+    # 数据库连接失败
+    if "Can't connect to MySQL" in msg or "MySQL server" in msg or name == "OperationalError":
+        return "数据库连接失败：请确认 MySQL 服务已启动，然后再试一次。"
+
+    # 大模型（OpenAI 兼容 API）错误
+    if name in ("APITimeoutError", "TimeoutError", "ReadTimeout", "APIConnectionError"):
+        return "模型服务响应超时或网络不稳定，请稍后重试。"
+    if name in ("AuthenticationError", "UnauthorizedError"):
+        return "模型 API Key 无效或未配置，请在 .env 中检查 DEEPSEEK_API_KEY。"
+    if name == "RateLimitError":
+        return "请求过于频繁，请稍等片刻再试。"
+    if name in ("BadRequestError", "InvalidRequestError"):
+        return "请求参数有误或模型暂时不可用，请检查模型配置后重试。"
+
+    # MCP / 网络连接类错误
+    if "MCP 服务" in msg or "Connection refused" in msg or "Connect call failed" in msg:
+        return "服务暂时不可用，请稍后重试。"
+
+    # 兜底：原始异常打印到日志，用户只看到友好提示
+    print(f"[web] 未识别的异常（{name}）：{msg}")
+    return "服务开小差了，请稍后重试。"
+
+
+def _resolve_session(session_id: Optional[int]) -> Tuple[Optional[int], Optional[str]]:
+    """确定会话：有 id 且存在则复用，否则新建。
+
+    数据库不可用时降级为临时会话（返回 None），聊天仍可继续，只是不保存历史。
+    """
     if session_id is not None:
         try:
             if memory.get_session(session_id):
-                return session_id
+                return session_id, None
         except Exception:
             pass
-    return memory.create_session()
+    try:
+        return memory.create_session(), None
+    except Exception as exc:
+        print(f"[web] 会话初始化失败，使用临时会话：{exc}")
+        return None, "数据库连接失败：本次对话不会保存历史记录，请确认 MySQL 服务已启动。"
 
 
 @app.get("/api/chat/stream")
@@ -209,22 +244,17 @@ async def chat_stream(
     done（最终答案）、error（异常信息）。
     对话历史自动注入上下文，消息与意图写入数据库（失败不影响回答）。
     """
-    try:
-        sid = _resolve_session(session_id)
-    except Exception as exc:
-        return StreamingResponse(
-            _sse_error(f"会话初始化失败：{exc}"),
-            media_type="text/event-stream",
-        )
+    sid, db_warning = _resolve_session(session_id)
 
-    # 读取最近对话历史（容错：读不到就忽略）
+    # 读取最近对话历史（容错：临时会话/读不到就忽略）
     history_text = ""
-    try:
-        history_text = memory.format_history(
-            memory.get_recent_messages(sid, memory.MEMORY_MAX_MESSAGES)
-        )
-    except Exception as exc:
-        print(f"[web] 读取会话历史失败（忽略）：{exc}")
+    if sid is not None:
+        try:
+            history_text = memory.format_history(
+                memory.get_recent_messages(sid, memory.MEMORY_MAX_MESSAGES)
+            )
+        except Exception as exc:
+            print(f"[web] 读取会话历史失败（忽略）：{exc}")
 
     queue: "asyncio.Queue[Tuple[str, Any]]" = asyncio.Queue()
     loop = asyncio.get_running_loop()
@@ -232,6 +262,8 @@ async def chat_stream(
 
     def _save_conversation(answer: str, tool_names: list) -> None:
         """保存会话消息与查询意图（失败仅告警，不影响回答）。"""
+        if sid is None:  # 临时会话（数据库不可用），不落库
+            return
         try:
             if not memory.get_session_messages(sid):  # 首条消息时设置标题
                 memory.update_session_title(sid, message[:20])
@@ -254,9 +286,7 @@ async def chat_stream(
                 target=_save_conversation, args=(answer, tool_names), daemon=True
             ).start()
         except Exception as exc:
-            loop.call_soon_threadsafe(
-                queue.put_nowait, ("error", f"智能体执行出错：{exc}")
-            )
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", _friendly_error(exc)))
 
     thread = threading.Thread(target=_run_agent, daemon=True)
     thread.start()
@@ -266,7 +296,7 @@ async def chat_stream(
     async def event_generator():
         yield (
             'event: meta\n'
-            f'data: {json.dumps({"status": "connected", "session_id": sid}, ensure_ascii=False)}\n\n'
+            f'data: {json.dumps({"status": "connected", "session_id": sid, "warning": db_warning}, ensure_ascii=False)}\n\n'
         )
         while True:
             try:
