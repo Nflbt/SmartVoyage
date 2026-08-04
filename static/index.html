@@ -127,6 +127,7 @@
     .thinking-body .t-tool { color: #0c4a6e; }
     .thinking-body .t-result { color: #64748b; }
     .thinking-body .t-warn { color: #b45309; }
+    .thinking-body .wait-hint { color: #b45309; font-size: 12px; margin: 4px 0; }
     .typing::after { content: "▌"; animation: blink 1s steps(2) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
 
@@ -397,8 +398,13 @@
     }
 
     // ============ 发送消息（SSE 流式） ============
-    function finish(errMsg) {
+    function finish(errMsg, node) {
       clearTimeout(watchdogTimer);
+      if (node) {
+        if (node._waitHint) { clearInterval(node._waitHint); node._waitHint = null; }
+        const hint = node.body && node.body.querySelector(".wait-hint");
+        if (hint) hint.remove();
+      }
       if (source) { source.close(); source = null; }
       busy = false;
       inputEl.disabled = false;
@@ -424,6 +430,20 @@
 
       const node = appendAssistant("");
       setTyping(node, true);
+      // 长时间无事件时的等待提示（避免“卡住无反馈”的错觉）
+      node._lastActivity = Date.now();
+      node._waitHint = setInterval(() => {
+        const idle = Date.now() - node._lastActivity;
+        if (idle < 10000) return;
+        let hint = node.body.querySelector(".wait-hint");
+        if (!hint) {
+          hint = document.createElement("div");
+          hint.className = "wait-hint";
+          node.body.appendChild(hint);
+        }
+        hint.textContent = "⏳ 正在处理中，已等待 " + Math.round(idle / 1000) + "s，请稍候…";
+        scrollToBottom();
+      }, 5000);
 
       try {
         const params = new URLSearchParams({ message: text });
@@ -432,21 +452,24 @@
         busy = true;
         // 看门狗：即使服务端异常未返回 done/error，前端也不会永久卡住
         watchdogTimer = setTimeout(() => {
-          if (busy) finish("响应超时，请重试。");
+          if (busy) finish("响应超时，请重试。", node);
         }, 300000);
 
         source.addEventListener("meta", (e) => {
           const d = JSON.parse(e.data);
+          node._lastActivity = Date.now();
           if (d.session_id) { currentSessionId = d.session_id; refreshSessions(); }
           if (d.warning) addThinkingLine(node, "⚠️ " + d.warning, "t-warn");
         });
         source.addEventListener("step", (e) => {
           const d = JSON.parse(e.data);
+          node._lastActivity = Date.now();
           if (d.tool) addThinkingLine(node, "🔧 调用 " + d.tool + "：" + d.input, "t-tool");
           if (d.result) addThinkingLine(node, "↩️ 返回：" + d.result, "t-result");
           setTyping(node, false);
         });
         source.addEventListener("token", (e) => {
+          node._lastActivity = Date.now();
           node.raw += JSON.parse(e.data);
           setTyping(node, false);
           scheduleRender(node);
@@ -455,7 +478,7 @@
           node.raw = JSON.parse(e.data);
           node.answer.innerHTML = renderMarkdown(node.raw);
           setTyping(node, false);
-          finish();
+          finish(undefined, node);
         });
         source.addEventListener("error", (e) => {
           setTyping(node, false);
@@ -463,10 +486,10 @@
           node.raw = msg;
           node.answer.innerHTML = renderMarkdown(msg);
           node.el.classList.add("error");
-          finish();
+          finish(undefined, node);
         });
       } catch (err) {
-        finish("连接失败：" + err.message);
+        finish("连接失败：" + err.message, node);
       }
     }
 

@@ -173,6 +173,7 @@ def get_agent() -> AgentExecutor:
         temperature=conf.temperature,
         streaming=conf.llm_streaming,
         extra_body=conf.llm_extra_body,
+        request_timeout=120,
     )
     tools = load_all_mcp_tools(conf.mcp_servers)
     if not tools:

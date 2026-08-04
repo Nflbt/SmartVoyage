@@ -98,7 +98,7 @@ def _embed(texts) -> list:
             "input": texts,
             "dimensions": conf.embedding_dim,
         },
-        timeout=30,
+        timeout=10,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -112,6 +112,19 @@ def _milvus_client() -> MilvusClient:
         uri=f"http://{conf.milvus_host}:{conf.milvus_port}",
         timeout=10,
     )
+
+
+def _milvus_ready() -> bool:
+    """快速探测 Milvus 是否可用（短超时），避免连接失败时长时间等待。"""
+    try:
+        client = MilvusClient(
+            uri=f"http://{conf.milvus_host}:{conf.milvus_port}",
+            timeout=2,
+        )
+        return client.has_collection(conf.tour_group_collection)
+    except Exception as exc:
+        print(f"[travel_mcp] Milvus 探测失败：{exc}")
+        return False
 
 
 def _search_tour_groups(query_text: str, city: str = "", limit: int = 10) -> list:
@@ -211,6 +224,8 @@ def query_tour_group(city: str = "", date: str = "") -> str:
         f"date={date or '不限'} -> 向量检索：{query_text})"
     )
     try:
+        if not _milvus_ready():
+            return "旅游团查询服务暂时不可用（向量检索服务连接失败），请稍后重试。"
         hits = _search_tour_groups(query_text, city)
         if target:  # departure_dates 为 VARCHAR，Milvus 不支持 json_contains，Python 侧过滤
             matched = [h for h in hits if target in _tour_dates(h)]
